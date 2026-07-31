@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ColdCard Entropy Incident — The $38M RNG Failure & How to Remediate</title>
+<meta name="description" content="Detailed breakdown of the July 2026 ColdCard seed-entropy vulnerability: what happened, the root cause, which devices are affected, and calm step-by-step remediation.">
+<meta property="og:title" content="ColdCard Entropy Incident — The $38M RNG Failure & How to Remediate">
+<meta property="og:description" content="A deep-dive write-up of the July 2026 ColdCard seed-generation entropy bug, the $38M on-chain sweep it enabled, and exactly what affected users must do.">
+<meta property="og:type" content="article">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0b14'/%3E%3Ccircle cx='16' cy='16' r='11' fill='none' stroke='%23ef4444' stroke-width='3'/%3E%3Cpath d='M16 8l2.5 6.5L25 16l-6.5 2.5L16 25l-2.5-6.5L7 16l6.5-2.5z' fill='%23f59e0b'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#0b0b14; --bg2:#11111f; --bg3:#161627;
+  --border:#2a2a45; --text:#e8e8f0; --muted:#9a9ab5;
+  --accent:#6366f1; --accent-glow:rgba(99,102,241,0.35);
+  --green:#22c55e; --amber:#f59e0b; --red:#ef4444; --cyan:#22d3ee;
+  --radius:12px; --radius-sm:8px;
+  --font:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;
+  --mono:'JetBrains Mono','Cascadia Code','Fira Code',Consolas,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth;scroll-padding-top:84px}
+body{background:var(--bg);color:var(--text);font-family:var(--font);line-height:1.65;font-size:16px;-webkit-font-smoothing:antialiased}
+a{color:var(--cyan);text-decoration:none;border-bottom:1px dotted rgba(34,211,238,.4)}
+a:hover{color:#7dd3fc;border-bottom-style:solid}
+.wrap{max-width:920px;margin:0 auto;padding:0 20px}
+
+/* ── Header ─────────────────────────────── */
+header.site{border-bottom:1px solid var(--border);background:rgba(11,11,20,.92);backdrop-filter:blur(8px);position:sticky;top:0;z-index:50}
+header.site .wrap{display:flex;align-items:center;gap:14px;padding:12px 20px;max-width:960px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.2px}
+.brand svg{flex:0 0 auto}
+.brand small{display:block;font-weight:400;color:var(--muted);font-size:11.5px;letter-spacing:.4px}
+.meta-right{margin-left:auto;text-align:right;font-size:12px;color:var(--muted)}
+.meta-right b{color:var(--text)}
+
+/* ── Hero ───────────────────────────────── */
+.hero{padding:52px 0 34px}
+.hero .kicker{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;letter-spacing:1.6px;text-transform:uppercase;color:var(--amber);border:1px solid rgba(245,158,11,.4);background:rgba(245,158,11,.08);padding:5px 12px;border-radius:999px;margin-bottom:18px}
+.hero h1{font-size:clamp(28px,4.6vw,44px);line-height:1.15;letter-spacing:-.5px;margin-bottom:14px}
+.hero h1 .red{color:var(--red)}
+.hero .sub{color:var(--muted);font-size:17px;max-width:70ch}
+.hero .meta-line{margin-top:18px;font-size:13px;color:var(--muted);display:flex;flex-wrap:wrap;gap:8px 22px}
+.hero .meta-line b{color:var(--text);font-weight:600}
+
+/* ── Status banner ──────────────────────── */
+.banner{border:1px solid var(--red);border-radius:var(--radius);background:linear-gradient(135deg,rgba(239,68,68,.14),rgba(239,68,68,.05));padding:16px 20px;margin:0 0 40px;display:flex;gap:14px;align-items:flex-start}
+.banner .ico{font-size:22px;line-height:1.3}
+.banner h3{font-size:15px;margin-bottom:4px;color:#fca5a5;letter-spacing:.3px}
+.banner p{font-size:14px;color:var(--text)}
+.banner p b{color:#fff}
+
+/* ── TOC ────────────────────────────────── */
+.toc{border:1px solid var(--border);border-radius:var(--radius);background:var(--bg2);padding:20px 24px;margin-bottom:44px}
+.toc h4{font-size:12px;text-transform:uppercase;letter-spacing:1.5px;color:var(--muted);margin-bottom:12px}
+.toc ol{list-style:none;counter-reset:toc}
+.toc li{counter-increment:toc;padding:5px 0;font-size:14.5px;border-bottom:1px dashed rgba(42,42,69,.6)}
+.toc li:last-child{border-bottom:none}
+.toc a{color:var(--text);border:none}
+.toc a:hover{color:var(--cyan)}
+.toc li::before{content:counter(toc,decimal-leading-zero);font-family:var(--mono);font-size:12px;color:var(--accent);margin-right:10px}
+
+/* ── Sections ───────────────────────────── */
+section{margin-bottom:52px}
+section h2{font-size:clamp(22px,3vw,28px);letter-spacing:-.3px;margin-bottom:18px;padding-top:8px;display:flex;align-items:baseline;gap:12px}
+section h2 .num{font-family:var(--mono);font-size:15px;color:var(--accent);border:1px solid var(--accent);border-radius:6px;padding:2px 8px;flex:0 0 auto}
+section h3{font-size:18.5px;margin:28px 0 10px;letter-spacing:-.2px}
+section h4{font-size:15.5px;margin:20px 0 8px}
+section p{margin-bottom:14px;color:#d9d9e6}
+section ul,section ol{margin:0 0 16px 22px;color:#d9d9e6}
+section li{margin-bottom:7px}
+strong{color:#fff}
+em{color:var(--muted)}
+code{font-family:var(--mono);font-size:.88em;background:var(--bg3);border:1px solid var(--border);border-radius:5px;padding:1px 6px;color:#a5b4fc}
+
+/* callouts */
+.callout{border-radius:var(--radius);padding:16px 20px;margin:18px 0;border:1px solid;font-size:14.5px}
+.callout p:last-child{margin-bottom:0}
+.callout .t{font-weight:700;display:block;margin-bottom:6px;font-size:13px;letter-spacing:1px;text-transform:uppercase}
+.danger{background:rgba(239,68,68,.08);border-color:rgba(239,68,68,.45)}
+.danger .t{color:#f87171}
+.warn{background:rgba(245,158,11,.08);border-color:rgba(245,158,11,.45)}
+.warn .t{color:#fbbf24}
+.info{background:rgba(34,211,238,.07);border-color:rgba(34,211,238,.4)}
+.info .t{color:#67e8f9}
+.ok{background:rgba(34,197,94,.08);border-color:rgba(34,197,94,.45)}
+.ok .t{color:#4ade80}
+
+/* stat cards */
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:20px 0}
+.stat{border:1px solid var(--border);border-radius:var(--radius);background:var(--bg2);padding:16px 14px;text-align:center}
+.stat .v{font-size:22px;font-weight:700;letter-spacing:-.5px;color:var(--amber);font-family:var(--mono)}
+.stat .v.green{color:var(--green)} .stat .v.red{color:var(--red)} .stat .v.cyan{color:var(--cyan)} .stat .v.accent{color:var(--accent)}
+.stat .l{font-size:12px;color:var(--muted);margin-top:4px;line-height:1.4}
+
+/* tables */
+.tblwrap{overflow-x:auto;margin:18px 0;border:1px solid var(--border);border-radius:var(--radius)}
+table{width:100%;border-collapse:collapse;font-size:14px;min-width:560px}
+th{background:var(--bg3);color:#c7c7dd;text-align:left;padding:11px 14px;font-size:12px;text-transform:uppercase;letter-spacing:.8px;border-bottom:1px solid var(--border)}
+td{padding:11px 14px;border-bottom:1px solid rgba(42,42,69,.55);vertical-align:top}
+tr:last-child td{border-bottom:none}
+td .mono{font-family:var(--mono);font-size:12.5px;color:#a5b4fc}
+.badge{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.6px;padding:2px 9px;border-radius:999px;white-space:nowrap}
+.badge.red{background:rgba(239,68,68,.15);color:#f87171;border:1px solid rgba(239,68,68,.5)}
+.badge.amber{background:rgba(245,158,11,.15);color:#fbbf24;border:1px solid rgba(245,158,11,.5)}
+.badge.green{background:rgba(34,197,94,.15);color:#4ade80;border:1px solid rgba(34,197,94,.5)}
+.badge.blue{background:rgba(99,102,241,.15);color:#a5b4fc;border:1px solid rgba(99,102,241,.5)}
+
+/* timeline */
+.tl{list-style:none;margin:20px 0;padding-left:0;position:relative}
+.tl li{padding:0 0 22px 26px;border-left:2px solid var(--border);margin-left:7px;position:relative}
+.tl li::before{content:'';position:absolute;left:-7px;top:5px;width:12px;height:12px;border-radius:50%;background:var(--bg);border:3px solid var(--accent)}
+.tl li.hot::before{border-color:var(--red);box-shadow:0 0 10px rgba(239,68,68,.6)}
+.tl li .when{font-family:var(--mono);font-size:12.5px;color:var(--amber);display:block;margin-bottom:2px}
+.tl li .what{font-size:14.5px;color:#d9d9e6}
+.tl li .what b{color:#fff}
+
+/* steps */
+ol.steps{counter-reset:step;list-style:none;margin:18px 0 18px 0;padding:0}
+ol.steps>li{counter-increment:step;position:relative;padding:14px 16px 14px 58px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg2);margin-bottom:12px}
+ol.steps>li::before{content:counter(step,decimal-leading-zero);position:absolute;left:14px;top:14px;font-family:var(--mono);font-weight:700;color:var(--accent);font-size:15px}
+ol.steps>li b{display:block;margin-bottom:4px}
+ol.steps>li p{color:#d9d9e6;margin-bottom:0;font-size:14.5px}
+
+/* misc */
+.kbd{font-family:var(--mono);font-size:.85em;background:var(--bg3);border:1px solid var(--border);border-bottom-width:2px;border-radius:5px;padding:1px 6px;color:#e8e8f0;white-space:nowrap}
+.check li{list-style:none;position:relative;padding-left:26px}
+.check li::before{content:'✓';position:absolute;left:0;color:var(--green);font-weight:700}
+.x li{list-style:none;position:relative;padding-left:26px}
+.x li::before{content:'✕';position:absolute;left:0;color:var(--red);font-weight:700}
+blockquote{border-left:3px solid var(--accent);background:var(--bg2);border-radius:0 var(--radius-sm) var(--radius-sm) 0;padding:14px 18px;margin:16px 0;font-size:14.5px;color:#c7c7dd;font-style:italic}
+blockquote cite{display:block;margin-top:6px;font-style:normal;font-size:12.5px;color:var(--muted)}
+.srcs{list-style:none;margin:0;padding:0;font-size:13.5px}
+.srcs li{padding:7px 0;border-bottom:1px dashed rgba(42,42,69,.6)}
+.srcs li:last-child{border:none}
+.srcs .s-title{color:var(--text)}
+.srcs .s-url{font-family:var(--mono);font-size:12px;color:var(--muted);display:block;word-break:break-all}
+
+footer{border-top:1px solid var(--border);margin-top:60px;padding:28px 0 48px;color:var(--muted);font-size:13px}
+footer .warnline{background:rgba(245,158,11,.06);border:1px solid rgba(245,158,11,.3);border-radius:var(--radius-sm);padding:12px 16px;margin-bottom:18px;font-size:12.5px;color:#d4b06a}
+footer .disc{line-height:1.7}
+
+@media print{
+  header.site{position:static}
+  body{background:#fff;color:#111}
+  section p,section ul,section ol,.tl li .what,ol.steps>li p{color:#222}
+  a{color:#0000cc}
+  .banner,.callout{border-width:2px}
+  .stat,.tblwrap,blockquote{break-inside:avoid}
+}
+@media (max-width:640px){
+  .meta-right{display:none}
+  .hero{padding:36px 0 24px}
+  section h2 .num{display:none}
+}
+</style>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <div class="brand">
+      <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#161627"/><circle cx="16" cy="16" r="11" fill="none" stroke="#ef4444" stroke-width="3"/><path d="M16 8l2.5 6.5L25 16l-6.5 2.5L16 25l-2.5-6.5L7 16l6.5-2.5z" fill="#f59e0b"/></svg>
+      <div>ColdCard Entropy Incident<small>Security write-up · nwfella</small></div>
+    </div>
+    <div class="meta-right"><b>Status:</b> <span style="color:#f87171">● Active threat</span><br>Updated Jul 31, 2026</div>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <div class="hero">
+    <span class="kicker">⚠ Security Incident Analysis</span>
+    <h1>ColdCard Entropy Incident —<br>the <span class="red">$38M RNG failure</span> &amp; how to remediate</h1>
+    <p class="sub">In the early hours of July 30, 2026, ~594 BTC (~$38M) was swept from 500 single-signature wallets in about 25 minutes. Their keys were never leaked, their devices were never touched. The seeds themselves were born weak — a hardware-wallet random-number bug that shipped for over four years. This page explains exactly what happened, why it happened, and what every ColdCard owner needs to do.</p>
+    <div class="meta-line">
+      <span><b>Published:</b> Jul 30–31, 2026</span>
+      <span><b>Last updated:</b> Jul 31, 2026</span>
+      <span><b>Affected:</b> ColdCard Mk2/Mk3/Mk4/Mk5 &amp; Q</span>
+      <span><b>Exploited:</b> Yes — actively</span>
+    </div>
+  </div>
+
+  <div class="banner">
+    <div class="ico">🚨</div>
+    <div>
+      <h3>ACTIVE EXPLOITATION — IMMEDIATE ACTION REQUIRED</h3>
+      <p>If you generated a seed on any ColdCard <b>after March 2021</b> and you did <b>not</b> add at least <b>50 independent, private dice rolls</b> or protect it with a <b>strong, unique BIP-39 passphrase</b>, treat the wallet as <b>compromised right now</b>. Updating firmware does <b>not</b> repair existing seeds — you must migrate funds to a <b>new</b> seed. Fixed firmware is out (Mk3 → <b>4.2.0</b>, Mk4/Mk5 → <b>5.6.0</b>, Q → <b>1.5.0Q</b>, Edge → <b>6.6.0X / 6.6.0QX</b>). Migrate calmly, methodically — never in a panic.</p>
+    </div>
+  </div>
+
+  <nav class="toc">
+    <h4>Contents</h4>
+    <ol>
+      <li><a href="#s1">What happened — the 25-minute sweep</a></li>
+      <li><a href="#s2">Timeline of a four-year-old bug meeting reality</a></li>
+      <li><a href="#s3">Root cause — how a 40-bit seed got shipped for 4+ years</a></li>
+      <li><a href="#s4">Scope — what's affected, what isn't</a></li>
+      <li><a href="#s5">Are you affected? A five-minute checklist</a></li>
+      <li><a href="#s6">Remediation — step by step</a></li>
+      <li><a href="#s7">Upgrading firmware — and verifying it</a></li>
+      <li><a href="#s8">Hardening — never rely on one vendor's randomness again</a></li>
+      <li><a href="#s9">The stolen coins &amp; the ongoing investigation</a></li>
+      <li><a href="#s10">Sources &amp; further reading</a></li>
+    </ol>
+  </nav>
+
+  <!-- ══════════════ 1 ══════════════ -->
+  <section id="s1">
+    <h2><span class="num">01</span>What happened — the 25-minute sweep</h2>
+    <p>Between roughly <strong>01:31 and 01:56 UTC on Thursday, July 30, 2026</strong>, an automated operation drained <strong>500 separate single-signature Bitcoin addresses</strong> — <strong>1,324 unspent outputs</strong>, approximately <strong>594.48 BTC (~$38M)</strong> — across four consecutive blocks (960188 → 960191). The attacker then consolidated <strong>562 BTC into a single address</strong>, where it still sat untouched as of this writing.</p>
+
+    <div class="stats">
+      <div class="stat"><div class="v red">594.48</div><div class="l">BTC swept (≈ $38M)</div></div>
+      <div class="stat"><div class="v accent">500</div><div class="l">Wallets drained</div></div>
+      <div class="stat"><div class="v accent">1,324</div><div class="l">UTXOs taken</div></div>
+      <div class="stat"><div class="v green">~25 min</div><div class="l">Total sweep window</div></div>
+      <div class="stat"><div class="v cyan">0.044 BTC</div><div class="l">≈ $2,800 in total fees</div></div>
+      <div class="stat"><div class="v accent">0</div><div class="l">Multisig wallets touched</div></div>
+    </div>
+
+    <p>The fingerprint of the attack is the story:</p>
+    <ul>
+      <li><strong>Every drained address was single-signature.</strong> Not one multisig wallet, not one Taproot address was touched.</li>
+      <li><strong>Every target was filtered by balance.</strong> The median victim lost 0.41 BTC (~$26,500); the hardest-hit lost 29.9 BTC (~$2M); nobody lost less than 0.15 BTC. This was a curated hit list, not a spray-and-pray.</li>
+      <li><strong>The funds were old and dormant</strong> — many addresses had been untouched since 2021, precisely when the vulnerable firmware began shipping. One victim bought a Coldcard in 2021, generated a 24-word seed on-device, and never let it near a computer. His address was swept anyway.</li>
+      <li><strong>No keys were "leaked" in the usual sense.</strong> No phishing, no malware, no $5 wrench. The attacker <em>recomputed</em> the victims' seeds from public information.</li>
+    </ul>
+
+    <p>Within hours, the community triangulated the cause: <strong>faulty entropy in wallet seed generation</strong>. Bitcoin Core developer <strong>instagibbs</strong> reproduced the vulnerability on a fresh Mk3 device and confirmed: <em>"Mk2/3 vuln, I don't think mk4 is but can't be certain."</em> By the end of July 30, Coinkite — the maker of ColdCard — had published a formal security advisory admitting the flaw was in its own firmware, in its own random-number handling. Total damage across the first 24 hours: <strong>~1,000 BTC / $70M+</strong> per industry reporting, as additional weak seeds were discovered and drained.</p>
+  </section>
+
+  <!-- ══════════════ 2 ══════════════ -->
+  <section id="s2">
+    <h2><span class="num">02</span>Timeline of a four-year-old bug meeting reality</h2>
+    <ul class="tl">
+      <li><span class="when">MAY 2018</span><div class="what">The upstream <b>MicroPython fallback PRNG</b> (a non-cryptographic generator called <b>Yasmarang</b>) is added to the codebase Coinkite would later embed. This is the origin of the misleading "eight-year-old bug" figure — the <i>code</i> is that old; it only affected ColdCard seed generation from 2021.</div></li>
+      <li><span class="when">MAR 1, 2021</span><div class="what">The fatal <b>regression commit</b> lands: Coinkite migrates elliptic-curve operations to Bitcoin Core's libsecp256k1 via the embedded <b>libNgU</b> library. Wallet seed generation silently moves from Coinkite's hardware-TRNG path to a software fallback.</div></li>
+      <li><span class="when">MAR 17, 2021</span><div class="what">Ships to users in <b>firmware v4.0.0</b> (advisory scope starts at <b>4.0.1</b>, March 2021). Every Coldcard seed generated from this point is far weaker than it looks.</div></li>
+      <li><span class="when">MAR 2022</span><div class="what">Mk4 development mixes 32 bits of secure-element entropy into the PRNG state — a <b>partial mitigation that never fixes the root cause</b>. Mk4/Q/Mk5 seeds get ~72 bits of effective entropy instead of the Mk3's ~40.</div></li>
+      <li><span class="when">JUL 30, 2026 · 01:31–01:56 UTC</span><div class="what" style="font-weight:700">💥 THE SWEEP.</div><div class="what">500 addresses, 1,324 UTXOs, ~594.5 BTC (~$38M) drained in ~25 minutes; 562 BTC consolidated to one address. No multisig, no Taproot, all old single-sig wallets.</div></li>
+      <li><span class="when">JUL 30 · 13:19 UTC</span><div class="what">A victim posts on Reddit: <b>"Full panic, one of my wallets was drained."</b> A heartbreakingly ordinary story: 2021 Coldcard, 24-word seed, never touched a computer.</div></li>
+      <li><span class="when">JUL 30 · 17:35 UTC</span><div class="what">Kevin Loaec (Wizardsardine / Liana) asks Coldcard users to check balances: <i>"Hoping this is a nothing-burger but doing my job here."</i> Ninety minutes later: <b>"This is not a drill."</b></div></li>
+      <li><span class="when">JUL 30 · 18:10 UTC</span><div class="what">Coinkite CEO <b>NVK</b> initially responds: <i>"No need to panic. Someone loaded a compromised seed onto a Coldcard…"</i> — the classic leaked-seed pattern. He retracts it hours later: <i>"We are all hands on deck doing a deep dive on everything, technical post soon."</i></div></li>
+      <li><span class="when">JUL 30 · end of day</span><div class="what">Coinkite publishes the <b>Mk3 Security Advisory</b> and the <b>Technical Deep Dive into the Entropy Issue</b>. The bug is theirs; the seed-generation RNG was wrong for 4+ years.</div></li>
+      <li><span class="when">JUL 30 → 31 · overnight</span><div class="what">Emergency hotfixes ship for every model and release track: <b>Mk3 4.2.0</b>, <b>Mk4/Mk5 5.6.0</b> (standard) &amp; <b>6.6.0X</b> (Edge), <b>Q 1.5.0Q</b> (standard) &amp; <b>6.6.0QX</b> (Edge). Block's Bitcoin engineering &amp; security teams publish an independent technical analysis the same day.</div></li>
+      <li class="hot"><span class="when">JUL 31, 2026 · NOW</span><div class="what"><b>You are here.</b> The stolen BTC still hasn't moved. The investigation continues. Fixed firmware exists. Affected seeds do not get repaired by it — migration is required.</div></li>
+    </ul>
+  </section>
+
+  <!-- ══════════════ 3 ══════════════ -->
+  <section id="s3">
+    <h2><span class="num">03</span>Root cause — how a 40-bit seed got shipped for 4+ years</h2>
+
+    <p>The mechanism is a small masterpiece of how huge disasters hide inside tiny mistakes. Here is the chain, in plain language.</p>
+
+    <h3>The hardware TRNG that was never consulted</h3>
+    <p>A Coldcard is supposed to generate your seed using a <strong>true hardware random number generator (TRNG)</strong> — a dedicated circuit in the STM32 chip producing genuine physical randomness. Coinkite wrote its own wrapper around that hardware, which is exactly the right practice. To avoid conflicts, the production build set a configuration flag, <code>MICROPY_HW_ENABLE_RNG</code>, to <strong>zero</strong> — telling the underlying MicroPython system: "don't use your built-in RNG, we have our own."</p>
+
+    <h3>The off-by-one-thought bug</h3>
+    <p>A separate library the firmware relies on — <strong>libNgU</strong>, added in the March 2021 migration to libsecp256k1 — needed to check whether that hardware RNG was available. It checked whether the flag was <em>defined</em>… not whether it was <em>enabled</em>. The flag was defined. Its value was zero, meaning "off" — but the check only asked <em>"does this exist?"</em> and the answer was yes. The build completed with <strong>no error and no warning</strong>, and quietly wired seed generation to MicroPython's software fallback instead of the hardware chip.</p>
+
+    <div class="callout info">
+      <span class="t">The exact guard</span>
+      <p>The relevant preprocessor guard used <code>#ifndef</code> — which tests whether <code>MICROPY_HW_ENABLE_RNG</code> is <em>defined</em>, not whether its value is nonzero. Coinkite defined the macro as zero, so the guard passed and the intended <code>#error</code> never fired. Seed generation resolved the <code>rng_get()</code> symbol to MicroPython's software fallback instead of Coinkite's board-specific TRNG.</p>
+    </div>
+
+    <h3>What the fallback actually was</h3>
+    <p>The software fallback is <strong>Yasmarang</strong> — a small, <em>non-cryptographic</em> pseudo-random generator, seeded from the chip's <strong>fixed factory serial number</strong> and a couple of <strong>timer registers</strong>. None of those are secrets. Feed a predictable input into a predictable algorithm and you get a predictable output that merely <em>looks</em> random. It passes the eye test. It fails reality.</p>
+
+    <div class="stats">
+      <div class="stat"><div class="v red">~2<sup>40</sup></div><div class="l">Effective entropy — Mk2/Mk3 (expected 2¹²⁸)</div></div>
+      <div class="stat"><div class="v amber">~2<sup>72</sup></div><div class="l">Effective entropy — Mk4/Q/Mk5 (secure-element reseed)</div></div>
+      <div class="stat"><div class="v green">2<sup>128</sup></div><div class="l">Intended for a 12-word seed</div></div>
+      <div class="stat"><div class="v green">2<sup>256</sup></div><div class="l">Intended for a 24-word seed</div></div>
+    </div>
+
+    <p>On Mk3 hardware, Coinkite's own estimate puts the search space at <strong>~2⁴⁰ (~1.1 trillion combinations)</strong>. That number is comically small next to the 2¹²⁸ a 12-word seed is supposed to offer — small enough that a well-resourced attacker generates every possibility offline and checks each against funded addresses. On the current Mk4, Q and Mk5, a boot-time reseed pulls entropy from the secure elements (SE1/SE2), but the code keeps only <strong>32 bits</strong> of it, capping the meaningful search space near <strong>2³²</strong> (~4 billion) — around <strong>2⁷² total</strong> once timing states are counted. Better. Still nowhere near the target. Coinkite calls this "a material improvement that still does not reach the target."</p>
+
+    <h3>Why the open-source audits missed it</h3>
+    <p>ColdCard's firmware is fully open source and has been reviewed — including by Coinkite itself. The reviews confirmed the <em>correct hardware TRNG was present in the compiled binary</em>, but never verified <strong>which of the two identically-named <code>rng_get()</code> functions the seed-generation path actually reached</strong> — the end-to-end symbol resolution and call reachability. The good code was in the building. It just wasn't the code that answered the door. <em>Present is not the same as used.</em></p>
+
+    <p>NVK's own admission in the technical backgrounder is disarmingly honest: most of the randomness on the Coldcard was coming from a software PRNG <em>"that I didn't know was actually in the source code base"</em> (inherited from a MicroPython submodule), while the hand-built hardware TRNG "was still running, but just by chance, and only for less important things." Two functions shared the same name, and the wrong one quietly won.</p>
+
+    <h3>The fix — the blind spot is now a build error</h3>
+    <p>The hotfix does something almost poetic: the build now <strong>explicitly excludes MicroPython's fallback PRNG object</strong> and adds a <strong>compile-time RNG symbol check</strong> that fails unless the board-specific object defines the global <code>rng_get()</code> symbol and the upstream fallback object defines <em>no</em> symbols. The exact blind spot that let this ship for four years is now a build failure. The hotfixes add no new features — they just generate entropy correctly.</p>
+
+    <div class="callout warn">
+      <span class="t">Same poisoned well</span>
+      <p>The weak generator did not only touch seeds. Coinkite confirmed it also affected <strong>paper-wallet keys, seed XOR masks, cloning &amp; USB encryption, Key Teleport, Web2FA, and Secure Notes passwords</strong> — plus <strong>ephemeral keys for Clone/Key Teleport</strong> and <strong>BIP-85 seeds derived from a compromised seed</strong>. The rot ran deep because everything drank from the same well.</p>
+    </div>
+
+    <h3>The AI angle</h3>
+    <p>Coinkite says it has to assume the attacker used <strong>AI to comb through old versions of the open-source firmware</strong> and find the flaw. The gut-punch: the company ran one of the best available AI models over its own code <em>weeks earlier</em>, and it "did not find this bug or anything serious." Same tools, both sides of the fight. In NVK's words: <em>"it did not help us, and only helped the bad guys."</em> He warns every open-source developer: <em>"If your firmware is open-source or has ever been public, assume it's already being read by attackers and defenders alike."</em> Independent researchers (LLFOURN, Block, and others) have since published their own attack-cost models and analyses.</p>
+  </section>
+
+  <!-- ══════════════ 4 ══════════════ -->
+  <section id="s4">
+    <h2><span class="num">04</span>Scope — what's affected, what isn't</h2>
+
+    <p>The early headlines fixated on the Mk3, which is misleading. <strong>This is a Coldcard problem, not an Mk3 problem.</strong> Every current model generated weakened seeds too — the Mk3's near-deterministic worst case just happened to be what got hit first. Exposure depends on <strong>which firmware generated your seed</strong>, not the age of your device or its current firmware.</p>
+
+    <div class="tblwrap">
+      <table>
+        <thead>
+          <tr><th>Device</th><th>Firmware that generated the seed</th><th>Effective entropy</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><b>Mk3</b></td><td><span class="mono">4.0.1 → 4.1.9</span> (Mar 2021 → 4.2.0)</td><td>~2⁴⁰ — near-deterministic for a known device/startup state</td><td><span class="badge red">CRITICAL</span></td></tr>
+          <tr><td><b>Mk2</b></td><td><span class="mono">v4 firmware</span></td><td>Essentially no real cryptographic entropy (Block analysis)</td><td><span class="badge red">CRITICAL</span></td></tr>
+          <tr><td><b>Mk4 / Mk5</b></td><td>Before standard <span class="mono">5.6.0</span> or Edge <span class="mono">6.6.0X</span></td><td>~2⁷² (32-bit secure-element reseed)</td><td><span class="badge amber">SERIOUS</span></td></tr>
+          <tr><td><b>Q</b></td><td>Before standard <span class="mono">1.5.0Q</span> or Edge <span class="mono">6.6.0QX</span></td><td>~2⁷²</td><td><span class="badge amber">SERIOUS</span></td></tr>
+          <tr><td>Mk1</td><td>Any</td><td>— (predates the bug)</td><td><span class="badge green">CLEAR</span></td></tr>
+          <tr><td>Mk2/Mk3 on pre-<span class="mono">4.0.0</span> firmware</td><td>Any seed made before v4.0.0</td><td>Used the real hardware generator</td><td><span class="badge green">CLEAR</span></td></tr>
+          <tr><td>Mk3 on <span class="mono">4.2.0+</span></td><td>Seeds generated after update</td><td>Corrected</td><td><span class="badge green">CLEAR</span></td></tr>
+          <tr><td>TAPSIGNER / OPENDIME / SATSCARD</td><td>Any</td><td>Different codebases entirely</td><td><span class="badge green">NOT AFFECTED</span></td></tr>
+          <tr><td>Block (Bitkey) / Trezor products</td><td>—</td><td>Independent implementations; no Block products affected</td><td><span class="badge green">CLEAR</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="callout info">
+      <span class="t">Important correction</span>
+      <p>You'll see an <strong>"eight-year-old bug"</strong> figure in some coverage. That's the age of the vulnerable MicroPython fallback code (added upstream May 2018) — <em>not</em> how long Coldcard seed generation was affected. The regression entered in a single commit dated March 1, 2021, shipped in v4.0.0 on March 17, 2021, and the partial Mk4 reseed arrived in March 2022 without ever fixing the root cause. <strong>Affected seeds span a little over four years, not eight.</strong></p>
+    </div>
+
+    <h3>The dice &amp; passphrase exceptions</h3>
+    <p>The bug affects only the <strong>device-generated portion</strong> of the entropy. Two things you may have supplied yourself are unaffected:</p>
+    <ul>
+      <li><strong>Dice rolls:</strong> if you entered <strong>50–98 fair, independent, private rolls</strong> via <em>Add Dice Rolls</em>, the dice alone contributed at least <strong>128 bits</strong> of entropy; <strong>99+ rolls</strong> ≈ 256 bits. Coinkite: <em>"If you entered at least 50 fair and independent rolls, and the rolls were not recorded or exposed, we do not consider the resulting seed at risk from this RNG issue alone."</em> Fewer than 50 rolls, or you don't remember → <strong>migrate</strong>.</li>
+      <li><strong>BIP-39 passphrase (the 25th word):</strong> a strong, unique passphrase is an independent secret the device never generates — it creates an entirely separate wallet. Early analysis says such seeds are at minimal risk from this bug. <em>Note: your PIN is not your passphrase.</em> The PIN unlocks the device; it has nothing to do with this bug. Even with a strong passphrase, Coinkite still recommends migrating to a freshly generated seed when practical.</li>
+    </ul>
+
+    <div class="callout danger">
+      <span class="t">A bad seed follows you everywhere</span>
+      <p>A seed created on an affected Coldcard <strong>stays weak even if you restore it onto a different brand of device</strong> — a Trezor, a Ledger, a new Coldcard. The weakness lives in the numbers, not the hardware. <strong>You cannot launder a bad seed by moving it.</strong> The fix is a genuinely <em>new</em> seed, not a migration of the old one.</p>
+    </div>
+  </section>
+
+  <!-- ══════════════ 5 ══════════════ -->
+  <section id="s5">
+    <h2><span class="num">05</span>Are you affected? A five-minute checklist</h2>
+
+    <ol class="steps">
+      <li><b>Did you generate the seed on a Coldcard after March 2021?</b><p>If the seed was made on <em>any</em> Coldcard (Mk2/Mk3/Mk4/Mk5/Q) after March 2021, keep reading. If it was made on an Mk1, or on an Mk2/Mk3 running firmware before 4.0.0, or on a non-Coldcard device — you're clear on this specific issue.</p></li>
+      <li><b>Check the firmware version that was installed <em>at seed-creation time</em>.</b><p>On the device: <span class="kbd">Advanced</span> → <span class="kbd">Upgrade</span> → <span class="kbd">Show Version</span>. Exposure depends on the firmware in use when the seed was generated — not the device's age, not its current firmware.</p></li>
+      <li><b>Did you add at least 50 independent, private dice rolls?</b><p>50–98 rolls ≈ ≥128 bits from dice alone; 99+ ≈ 256 bits. Only counts if the rolls were fair, independent, private, and actually entered via <em>Add Dice Rolls</em>. If you're unsure how many, or whether they were private — treat the seed as affected.</p></li>
+      <li><b>Is the wallet protected by a strong, unique BIP-39 passphrase?</b><p>A genuinely strong passphrase (long, random, never reused, never stored digitally) is an independent barrier — minimal risk from this bug alone. A short, common, patterned, quoted or reused one is <em>not</em> protection. Still migrate when practical.</p></li>
+      <li><b>Does the wallet still hold funds?</b><p>Empty wallet or already migrated to a fresh seed elsewhere? You're done — the risk lives only in wallets still holding funds under a seed the broken firmware produced.</p></li>
+    </ol>
+
+    <div class="callout warn">
+      <span class="t">When in doubt, migrate</span>
+      <p>The single most dangerous phrase in self-custody right now is "I think I'm fine." The downside of a wrong "fine" is total loss; the cost of migrating is an afternoon of careful work. Coinkite, Block, Shinobi and the whole industry agree: <strong>if you can't prove the dice/passphrase exception, assume exposure.</strong></p>
+    </div>
+  </section>
+
+  <!-- ══════════════ 6 ══════════════ -->
+  <section id="s6">
+    <h2><span class="num">06</span>Remediation — step by step</h2>
+
+    <div class="callout info">
+      <span class="t">First: calm</span>
+      <p>Coinkite's advice is the most important sentence in this whole affair: <strong>"Rushing a wallet migration can create a more immediate risk than the issue you are trying to address."</strong> Verify every backup, every address, every fingerprint. Send a small test transaction before you move the rest. A careful hour beats a panicked ten minutes.</p>
+    </div>
+
+    <h3>Option A — fastest: move funds to a different hardware wallet</h3>
+    <p>If you have (or can get) a hardware wallet that is <strong>not a Coldcard</strong> — Trezor, Bitkey, Foundation, etc. — send your funds there. This is the quickest, simplest way to get coins someplace secure. <strong>Caveat:</strong> the destination wallet must have a <em>new</em> seed generated on the new device. Restoring your old Coldcard seed into it does nothing but move the weakness.</p>
+
+    <h3>Option B — interim: passphrase wallet on the existing device (temporary)</h3>
+    <p>If you need breathing room before a full migration, a strong unique passphrase creates an entirely separate wallet that the attacker cannot compute from your weak seed alone:</p>
+    <ol class="steps">
+      <li><b>Generate a strong passphrase.</b> Shinobi's guidance: at minimum <strong>six random words from the BIP-39 word list</strong>, chosen with a proper source of randomness — do <em>not</em> pick words yourself. Coinkite's official passphrase instructions are linked in the sources below.</li>
+      <li><b>Set it on the device and verify.</b> Enter the passphrase on the Coldcard, check the wallet fingerprint (or a receive address), <strong>power-cycle the device</strong>, re-enter the passphrase, and confirm the fingerprint matches. A typo'd passphrase silently creates a different wallet.</li>
+      <li><b>Move funds to the passphrase wallet.</b> Send your funds there. Keep the passphrase written down and stored separately from the seed words.</li>
+      <li><b>Understand this is temporary.</b> This buys you enough security to plan — it is not the destination. Continue to Option C (or A) for the permanent fix.</li>
+    </ol>
+
+    <h3>Option C — the proper fix: update firmware, generate a new seed, migrate</h3>
+    <ol class="steps">
+      <li><b>Update the firmware first.</b> Mk3 → <b>4.2.0+</b>; Mk4/Mk5 → standard <b>5.6.0+</b> or Edge <b>6.6.0X+</b>; Q → standard <b>1.5.0Q+</b> or Edge <b>6.6.0QX+</b>. (Full procedure in <a href="#s7">section 07</a>.) Remember: standard and Edge are <em>separate release tracks</em> — do not assume an older Edge 6.x release is fixed just because its number is higher than the standard release.</li>
+      <li><b>Do not generate any new seed until the fixed firmware is confirmed installed.</b></li>
+      <li><b>Generate a completely new seed on the updated device.</b> The fixed firmware's device-generated seed is sufficient — dice are optional now. If you use a passphrase, back it up exactly and store it separately.</li>
+      <li><b>Record and verify the new backup.</b> Write the words down, re-verify them on-device, and record the wallet fingerprint (XFP). Power-cycle and confirm the fingerprint is stable.</li>
+      <li><b>Verify a receive address on the device's own screen.</b> Never trust an address shown only on your computer.</li>
+      <li><b>Send a small test transaction</b> to the new wallet and confirm it arrives. Even better: test <em>sending from</em> the new wallet too, so you know the seed works in both directions.</li>
+      <li><b>Only then move the remaining funds.</b> Sweep the old wallet(s) to the new address(es).</li>
+      <li><b>Keep the old backup until the migration is fully confirmed</b> — the complete balance arrived and is confirmed. Then destroy it carefully (shred paper, and understand steel backups can only be physically destroyed).</li>
+    </ol>
+
+    <div class="callout warn">
+      <span class="t">One-device Mk3 migration</span>
+      <p>If the affected Mk3 is your <em>only</em> device, firmware 4.2.0 lets it generate a replacement seed correctly — you don't need newer hardware. But you must carefully alternate between the old and new seeds on one device: verify the old seed's written backup and fingerprint → install 4.2.0 → generate the new seed, record and verify it → restore the <em>old</em> seed and send a small test to the new address → restore the <em>new</em> seed and confirm receipt → restore the old seed and move the rest → restore the new seed and confirm. If a second device with fixed firmware is available, use it instead — it's far less error-prone.</p>
+    </div>
+
+    <h3>Option D — advanced: dice-only seed (zero device RNG trust)</h3>
+    <p>For those who want a replacement seed that never touches the device's random-number generator at all — after updating to 4.2.0, use <span class="kbd">Import Existing</span> → <span class="kbd">Dice Rolls</span> and enter <strong>at least 99 rolls of a fair six-sided die</strong>. This dedicated dice-only path hashes the roll sequence directly; it does not use the device's generator. This is explicitly an <em>advanced</em> procedure:</p>
+    <ul>
+      <li>The dice sequence is itself <strong>secret key material</strong> — never photograph it, save it digitally, or enter it into a networked computer.</li>
+      <li>Follow Coinkite's dice-roll method documentation (linked below) before attempting it.</li>
+      <li>The same one-device alternation rules apply: verify backups and fingerprints at every step, test with a small amount, keep the old backup until done.</li>
+    </ul>
+
+    <h3>Special case — multisig with affected Coldcards (Peter Todd's warning)</h3>
+    <p>No multisig wallet was drained in the sweep — but that's not a free pass. Core contributor <strong>Peter Todd</strong> flagged a specific edge case: a <strong>2-of-3 with two affected Coldcards</strong> and a third uncompromised device. The moment you move funds, your script is revealed for the first time (it was previously hidden behind the address hash) — and the attacker now knows enough to race you using the two compromised keys. If you haven't reused addresses, <strong>MARA mining pool's private-mempool service (Slipstream)</strong> can mine your transaction privately, keeping pubkeys secret until they're in a block. If you've already reused addresses, just move funds ASAP — and afterwards, rebuild the wallet with healthy keys.</p>
+
+    <h3>What does NOT protect you</h3>
+    <ul class="x">
+      <li><strong>Updating firmware does not repair an existing seed.</strong> The weak seed already exists; a patch stops the bleeding, it doesn't heal the wound.</li>
+      <li><strong>Restoring the seed into another brand of wallet.</strong> Bad numbers stay bad.</li>
+      <li><strong>Your PIN, trick PINs, or the device lock.</strong> PIN has nothing to do with this bug.</li>
+      <li><strong>Moving coins to a new address <em>derived from the same seed</em>.</strong> The attacker can compute every child key.</li>
+      <li><strong>BIP-85 child seeds.</strong> Derived from a compromised parent, they're compromised too.</li>
+      <li><strong>Hoping it was only Mk3.</strong> Mk4/Q/Mk5 seeds at ~2⁷² are below any sane security target.</li>
+    </ul>
+  </section>
+
+  <!-- ══════════════ 7 ══════════════ -->
+  <section id="s7">
+    <h2><span class="num">07</span>Upgrading firmware — and verifying it</h2>
+
+    <p>Official upgrade path, from Coinkite's docs (last updated July 31, 2026 — the day the hotfixes shipped):</p>
+
+    <h3>What you'll need</h3>
+    <ul>
+      <li>Your Coldcard + a <strong>microSD card up to 32 GB, FAT32/FAT12</strong></li>
+      <li>A Micro-USB power source (power-only cable preferred)</li>
+      <li>An internet-capable computer to download the firmware file</li>
+    </ul>
+
+    <h3>The procedure</h3>
+    <ol class="steps">
+      <li><b>Check your current version.</b> Power on, enter PIN, then <span class="kbd">Advanced</span> → <span class="kbd">Upgrade</span> → <span class="kbd">Show Version</span>. Compare against the latest on coldcard.com/docs/upgrade.</li>
+      <li><b>Download the correct firmware.</b> The <code>20xx-…-coldcard.dfu</code> file for your model <em>and release track</em> (standard vs. Edge), from the official downloads page only. Mk3: <b>4.2.0</b> · Mk4/Mk5: <b>5.6.0</b> (std) / <b>6.6.0X</b> (Edge) · Q: <b>1.5.0Q</b> (std) / <b>6.6.0QX</b> (Edge).</li>
+      <li><b>Verify the hash (strongly recommended).</b> Compare the SHA-256 of the downloaded file against the value in the official <code>signatures.txt</code> next to your version. Windows: <code class="kbd">certutil -hashfile &lt;file&gt;.dfu SHA256</code> · macOS: <code class="kbd">shasum -a256 &lt;file&gt;.dfu</code> · Linux: <code class="kbd">sha256sum &lt;file&gt;.dfu</code>.</li>
+      <li><b>Verify the PGP signature (strongly recommended).</b> Coinkite signs <code>signatures.txt</code> with key <code class="kbd">4589779ADFC14F3327534EA8A3A31BAD5A2A5B10</code> (Peter D. Gray / DocHex). On Windows, use Kleopatra (Gpg4win); expect <em>"Good signature from…"</em>. The "key is not certified with a trusted signature" warning is normal.</li>
+      <li><b>Load it.</b> Copy the file to the microSD, eject, insert into the unlocked Coldcard: <span class="kbd">Advanced</span> → <span class="kbd">Upgrade</span> → <span class="kbd">From MicroSD</span>, select the file. The red LED lights during install — <strong>do not power off during the upgrade</strong> (interrupting an Mk4 upgrade puts it into recovery mode).</li>
+      <li><b>Confirm.</b> After reboot, enter your PIN prefix, verify the two hardware-specific words shown, complete the PIN, and watch for the <strong>green GENUINE LED</strong>. Re-check <span class="kbd">Show Version</span>.</li>
+      <li><b>Red LED still lit after restart?</b> Bless the firmware: <span class="kbd">Advanced</span> → <span class="kbd">Upgrade</span> → <span class="kbd">Bless Firmware</span>. That confirms to the device that you approve the change.</li>
+    </ol>
+
+    <div class="callout info">
+      <span class="t">Then, and only then</span>
+      <p>With fixed firmware confirmed, go back to <a href="#s6">section 06, Option C</a>: generate the <em>new</em> seed, verify, test, migrate. Firmware update ≠ remediation. It's step one of it.</p>
+    </div>
+  </section>
+
+  <!-- ══════════════ 8 ══════════════ -->
+  <section id="s8">
+    <h2><span class="num">08</span>Hardening — never rely on one vendor's randomness again</h2>
+
+    <p>This is not Coldcard's unique curse. <strong>Milk Sad (2023)</strong> exposed wallets built with a tool that used a timestamp as its only entropy. <strong>Randstorm</strong> exposed millions of browser wallets from 2011–2015. <strong>Ill Bloom</strong> — disclosed just three weeks before this incident — hit five separate wallet implementations with weak seed generation. Different vendors, same failure mode, again and again. Harden in ways that don't depend on any one company getting it perfect:</p>
+
+    <ul class="check">
+      <li><strong>Add a BIP-39 passphrase.</strong> It layers a secret the device can never generate or leak — and as this incident just proved, it's the difference between a scare and a catastrophe. Every drained wallet was passphrase-free.</li>
+      <li><strong>Contribute your own entropy.</strong> 99+ fair dice rolls via the device's dice-roll feature means you're not trusting any black box to be honest about its randomness. Rolling dice is a pain; losing everything is worse.</li>
+      <li><strong>Multisig across vendors.</strong> A 2-of-3 spread across different manufacturers means a flaw in any single device, firmware, or RNG cannot drain you on its own. Not one multisig wallet was touched in this sweep. This is "don't trust, verify" turned into architecture.</li>
+      <li><strong>Verify receive addresses on the device's own screen</strong>, never on your computer.</li>
+      <li><strong>Test every new wallet</strong> — both send and receive — with a small amount before committing real savings.</li>
+      <li><strong>Buy hardware directly from the manufacturer</strong> and verify firmware signatures on every update.</li>
+      <li><strong>Keep firmware current</strong> — while understanding what a patch can and cannot undo.</li>
+      <li><strong>Treat custody as a practice, not a purchase.</strong> The 2021 buyers who got swept set up once and never looked back. Sovereignty is a discipline you keep, not a product you own.</li>
+    </ul>
+  </section>
+
+  <!-- ══════════════ 9 ══════════════ -->
+  <section id="s9">
+    <h2><span class="num">09</span>The stolen coins &amp; the ongoing investigation</h2>
+    <p>There is a strange, quiet coda to all of this. As of July 31, the stolen 594 BTC has <strong>not moved</strong>: ~562 sit in the consolidation address, ~32 on an intermediate hop, and not a single satoshi has gone to an exchange or mixer. The attacker is sitting on $38M in the open — and the next time those coins twitch will be the first real clue to who holds them.</p>
+    <ul>
+      <li><strong>Investigation status:</strong> Coinkite's investigation is ongoing, with a formal technical review promised. Independent researchers (Block, LLFOURN, instagibbs, and others) have published their own analyses.</li>
+      <li><strong>Attribution:</strong> Coinkite assumes AI-assisted code review of its open-source history found the flaw; it is "committed to working with affected users who want to pursue a police report, insurance claim, or their own investigation," including a written incident summary and transaction data. Chainalysis is reportedly tracking the funds.</li>
+      <li><strong>Broader fallout:</strong> the industry expects other wallet codebases to be probed next — open-source projects that generate key material are now under a microscope, with AI-assisted auditing on both sides of the fight.</li>
+      <li><strong>Your duty:</strong> reach out to anyone you know who might hold a Coldcard-generated seed. Most people don't read Bitcoin news daily, and many don't yet know they're exposed.</li>
+    </ul>
+  </section>
+
+  <!-- ══════════════ 10 ══════════════ -->
+  <section id="s10">
+    <h2><span class="num">10</span>Sources &amp; further reading</h2>
+    <p style="font-size:13.5px;color:var(--muted)">Primary sources first. Verify everything yourself before acting — that's the whole lesson.</p>
+    <ul class="srcs">
+      <li><span class="s-title">Mk3 Security Advisory — Coinkite (official, updated Jul 31, 2026)</span><span class="s-url">https://blog.coinkite.com/coldcard-mk3-seed-generation-warning/</span></li>
+      <li><span class="s-title">Technical Deep Dive into the Entropy Issue — Coinkite (official)</span><span class="s-url">https://blog.coinkite.com/entropy-technical-backgrounder/</span></li>
+      <li><span class="s-title">COLDCARD Firmware Upgrade &amp; Verification docs — Coinkite</span><span class="s-url">https://coldcard.com/docs/upgrade</span></li>
+      <li><span class="s-title">Predictable RNG Fallback and 32-Bit Reseed in COLDCARD Firmware — Block (independent analysis)</span><span class="s-url">https://bitcoinmagazine.com/business/coinkite-releases-fixed-firmware-after-coldcard-bug-ai-likely-involved-in-the-hack</span></li>
+      <li><span class="s-title">COLDCARD SECURITY RISK: IMMEDIATE ACTION REQUIRED — Shinobi, Bitcoin Magazine</span><span class="s-url">https://bitcoinmagazine.com/guides/coldcard-security-risk-immediate-action-required</span></li>
+      <li><span class="s-title">The Coldcard Hack: A Timeline of the $38M Entropy Failure — Zachary Addair, Bitcoin Well</span><span class="s-url">https://bitcoinwell.com/blog/the-coldcard-hack-a-timeline-of-the-dollar38m-entropy-failure-and-how-to-keep-it-from-happening-to-you</span></li>
+      <li><span class="s-title">Bitcoin's Invisible Risk: Coldcard Mk3 Firmware Bug Leaves BTC Wallet Seeds Exposed, $38M Drained — Crypto Times</span><span class="s-url">https://www.cryptotimes.io/2026/07/31/bitcoins-invisible-risk-coldcard-mk3-firmware-bug-leaves-btc-wallet-seeds-exposed-38m-drained/</span></li>
+      <li><span class="s-title">Coinkite Releases Fixed Firmware After Coldcard Bug; AI Likely Involved In The Breach — Bitcoin Magazine</span><span class="s-url">https://bitcoinmagazine.com/business/coinkite-releases-fixed-firmware-after-coldcard-bug-ai-likely-involved-in-the-hack</span></li>
+      <li><span class="s-title">Coinkite Dice Roll Method (dice-entropy guidance)</span><span class="s-url">https://coldcard.com/docs/dice-rolls</span></li>
+      <li><span class="s-title">Coinkite BIP-39 Passphrase instructions</span><span class="s-url">https://coldcard.com/docs/passphrase</span></li>
+    </ul>
+  </section>
+
+  <footer>
+    <div class="warnline"><strong>Heads-up:</strong> this page is a community write-up, not an official Coinkite document. Firmware version numbers, entropy estimates and remediation guidance follow Coinkite's advisory as of <strong>July 31, 2026</strong>; the investigation is ongoing and details may change. Always verify against official channels (blog.coinkite.com, coldcard.com/docs) before acting.</div>
+    <div class="disc">
+      <strong>Disclaimer:</strong> Nothing on this page constitutes financial, investment, or technical advice. You are solely responsible for your own private keys and for executing fund transfers correctly. A botched migration — wrong fingerprint, mistyped passphrase, lost backup — is a far more common way to lose coins than this attack was. Go slowly. Verify everything. When in doubt, stop and ask someone reputable.<br><br>
+      Prepared by nwfella · <a href="https://github.com/nwfella/coldcard-entropy-incident">github.com/nwfella/coldcard-entropy-incident</a> · Mirrored from official sources linked above.
+    </div>
+  </footer>
+
+</div>
+</body>
+</html>
